@@ -7,6 +7,8 @@ import sys
 import subprocess
 import shutil
 import tempfile
+import time
+import signal
 import unittest
 from unittest.mock import patch
 
@@ -101,7 +103,68 @@ class StorageTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError): supervisor.seal(root)
             finally: log.close()
 
+    def test_shutdown_wait_is_bounded_and_preserves_locked_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d); s = self.session(root, 'a')
+            log = RotatingLog(s / 'live.log')
+            log.write('keep\n')
+            try:
+                with self.assertRaises(RuntimeError):
+                    supervisor.seal(root, wait_seconds=0.1)
+                self.assertEqual((s / 'live.log').read_text(), 'keep\n')
+                self.assertNotIn('finished', (s / MARKER).read_text())
+            finally:
+                log.close()
+
 class SupervisorIntegrationTests(unittest.TestCase):
+    def test_stop_waits_for_grandchild_writer_before_sealing(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            for name in ('capture-supervisor.py', 'capture_storage.py'):
+                shutil.copy(SCRIPTS / name, root / name)
+            # The shell exits immediately on TERM; its writer remains alive briefly.
+            (root / 'writer.py').write_text(
+                'import sys, time\nfrom pathlib import Path\n'
+                'from capture_storage import RotatingLog\n'
+                's = Path(sys.argv[1])\n'
+                'log = RotatingLog(s / "tcp.log")\n'
+                'log.write("before\\n")\n'
+                '(s / "ready").touch()\n'
+                'while not (s / "release").exists(): time.sleep(0.01)\n'
+                'time.sleep(0.3)\nlog.write("after\\n")\nlog.close()\n')
+            (root / 'zenoh-capture.sh').write_text(
+                'mkdir -p "$2/session"\n'
+                'echo {} > "$2/session/.capture-session.json"\n'
+                'trap \'touch "$2/session/release"; exit 0\' TERM\n'
+                '"$TEST_PYTHON" "$(dirname "$0")/writer.py" "$2/session" &\n'
+                'wait\n')
+            cfg = root / 'conf'
+            cfg.write_text('LOG_DIR=' + str(root / 'logs') + '\nMIN_FREE_BYTES=0\n')
+            proc = subprocess.Popen(
+                [sys.executable, str(root / 'capture-supervisor.py'), '--config', str(cfg)],
+                env=dict(os.environ, TEST_PYTHON=sys.executable),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            session = root / 'logs/session'
+            try:
+                deadline = time.monotonic() + 5
+                while not (session / 'ready').exists():
+                    if time.monotonic() >= deadline:
+                        self.fail('writer did not start')
+                    time.sleep(0.01)
+                proc.send_signal(signal.SIGTERM)
+                _, stderr = proc.communicate(timeout=10)
+                self.assertEqual(proc.returncode, 0, stderr)
+                logs = list(session.glob('tcp.log.closed-*'))
+                self.assertEqual(len(logs), 1)
+                self.assertEqual(logs[0].read_text(), 'before\nafter\n')
+                self.assertTrue(json.loads((session / MARKER).read_text())['finished'])
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.communicate()
+                if session.exists():
+                    (session / 'release').touch()
+
     def test_child_failure_propagates_and_logs_survive_restart(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)

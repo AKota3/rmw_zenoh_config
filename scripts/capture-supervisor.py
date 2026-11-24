@@ -40,8 +40,9 @@ def configuration(path):
     return result
 
 
-def seal(root):
+def seal(root, wait_seconds=0):
     """After all previous collectors have stopped, make their files deletable."""
+    deadline = time.monotonic() + wait_seconds
     for session in root.iterdir():
         if session.is_symlink() or not session.is_dir() or not (session / MARKER).is_file():
             continue
@@ -49,10 +50,15 @@ def seal(root):
             if path.is_symlink() or not path.is_file() or path.name in (MARKER, 'metadata.txt', 'deployment.env', 'deny-profile.json', 'router.json5', 'ros-env.sh') or '.closed-' in path.name:
                 continue
             with path.open('rb') as handle:
-                try:
-                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError:
-                    raise RuntimeError('A previous collector still has an open file: ' + str(path))
+                while True:
+                    try:
+                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
+                    except BlockingIOError:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise RuntimeError('A previous collector still has an open file: ' + str(path))
+                        time.sleep(min(0.05, remaining))
                 stamp = path.stat().st_mtime_ns
                 path.rename(path.with_name(path.name + f'.closed-{stamp:020d}-recovered'))
         (session / MARKER).write_text(json.dumps({'version': 1, 'finished': True}))
@@ -120,7 +126,9 @@ def main():
         except subprocess.TimeoutExpired:
             child.kill()
             child.wait()
-        seal(root)
+        # Bash can exit before pipeline grandchildren release their writer locks.
+        # Bound the total grace period, retaining locked files on timeout.
+        seal(root, wait_seconds=5)
         prune(root, cfg['MAX_TOTAL_BYTES'], cfg['MIN_FREE_BYTES'])
     return 0 if stopped else child.returncode
 
