@@ -18,5 +18,19 @@ status:
 logs:
 	journalctl -u rmw-zenoh-router.service -f
 check:
-	bash -n scripts/manage.sh scripts/start-rmw-zenoh-router scripts/ros-env.sh
+	bash -n scripts/manage.sh scripts/start-rmw-zenoh-router scripts/ros-env.sh scripts/zenoh-capture.sh scripts/manage-capture.sh
 	python3 -m unittest discover -s tests -v
+
+.PHONY: capture-install capture-update capture-uninstall capture-start capture-stop capture-status
+capture-install:
+	sudo bash scripts/manage-capture.sh install
+capture-update:
+	sudo bash scripts/manage-capture.sh update
+capture-uninstall:
+	sudo bash scripts/manage-capture.sh uninstall
+capture-start:
+	sudo systemctl start zenoh-capture.service
+capture-stop:
+	sudo systemctl stop zenoh-capture.service
+capture-status:
+	systemctl status zenoh-capture.service --no-pager

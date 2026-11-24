@@ -466,3 +466,7 @@ systemdはユーザーの.bashrcを読み込まないため、ROSノード用サ
 `make install` / `make update` で起動スクリプトが配置され、再起動時に適用される。
 `make update` は配置済み `router.json5` を保持するが、この項目は起動時の上書きを優先する。
 変更する場合は `scripts/start-rmw-zenoh-router` の値を編集する。
+
+## Continuous diagnostic capture
+
+See [continuous capture setup](docs/zenoh-capture-service.md) for systemd startup, configurable 48 GiB retention, minimum free space and process/thread diagnostics. Install with `make capture-install`; update with `make capture-update`. Capture settings are separate from router deployment settings.
