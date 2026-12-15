@@ -6,7 +6,7 @@ import shlex
 import sys
 
 
-def read_deployment(path):
+def read_deployment(path, role=None):
     values = {}
     for number, line in enumerate(Path(path).read_text().splitlines(), 1):
         line = line.strip()
@@ -14,19 +14,24 @@ def read_deployment(path):
             continue
         key, separator, text = line.partition("=")
         key = key.strip()
-        if not separator or key not in ("SERVER", "ROS_DOMAIN_ID"):
-            raise ValueError(f"Line {number}: only SERVER/ROS_DOMAIN_ID are supported")
+        if not separator or key not in ("SERVER", "ROS_DOMAIN_ID", "LISTEN"):
+            raise ValueError(f"Line {number}: only SERVER/ROS_DOMAIN_ID/LISTEN are supported")
         if key in values:
             raise ValueError(f"Duplicate key: {key}")
         words = shlex.split(text, comments=True)
         if len(words) != 1:
             raise ValueError(f"Line {number}: expected one value")
         values[key] = words[0]
-    if set(values) != {"SERVER", "ROS_DOMAIN_ID"}:
+    if not {"SERVER", "ROS_DOMAIN_ID"} <= values.keys():
         raise ValueError("SERVER and ROS_DOMAIN_ID are both required")
     values["SERVER"] = " ".join(dict.fromkeys(str(ipaddress.IPv4Address(ip)) for ip in values["SERVER"].split()))
-    if not values["SERVER"]:
+    if not values["SERVER"] and role != "central":
         raise ValueError("SERVER requires at least one IPv4 address")
+    default = "0.0.0.0" if role == "central" else "127.0.0.1"
+    listen = ipaddress.IPv4Address(values.get("LISTEN", default))
+    if listen.is_multicast or str(listen) == "255.255.255.255":
+        raise ValueError("LISTEN requires a local IPv4 address or 0.0.0.0")
+    values["LISTEN"] = str(listen)
     domain = values["ROS_DOMAIN_ID"]
     if not domain.isascii() or not domain.isdecimal() or not 0 <= int(domain) <= 232:
         raise ValueError("ROS_DOMAIN_ID must be an integer between 0 and 232")
@@ -36,7 +41,7 @@ def read_deployment(path):
 
 if __name__ == "__main__":
     try:
-        for key, value in read_deployment(sys.argv[1]).items():
+        for key, value in read_deployment(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None).items():
             print(f"{key}={shlex.quote(value)}")
     except (OSError, ValueError) as error:
         print(f"Invalid deployment env: {error}", file=sys.stderr)

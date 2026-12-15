@@ -7,14 +7,14 @@ service=rmw-zenoh-router.service
 read_local_env() {
   [[ -f config/deployment.env ]] || { echo 'Missing config/deployment.env. Restore the distributed file and edit SERVER/ROS_DOMAIN_ID.' >&2; exit 1; }
   local validated
-  validated=$(python3 scripts/read-deployment.py config/deployment.env)
+  validated=$(python3 scripts/read-deployment.py config/deployment.env "$ROLE")
   # Only validated, shell-quoted assignments from our parser are evaluated.
   eval "$validated"
 }
 write_runtime_env() {
   local temporary
   temporary=$(mktemp "$config/.deployment.XXXXXX")
-  printf 'ROLE=%q\nRUN_USER=%q\nSERVER=%q\nROS_DOMAIN_ID=%q\n' "$ROLE" "$RUN_USER" "$SERVER" "$ROS_DOMAIN_ID" > "$temporary"
+  printf 'ROLE=%q\nRUN_USER=%q\nSERVER=%q\nLISTEN=%q\nROS_DOMAIN_ID=%q\n' "$ROLE" "$RUN_USER" "$SERVER" "$LISTEN" "$ROS_DOMAIN_ID" > "$temporary"
   chmod 0644 "$temporary"
   if [[ -f "$config/deployment.env" ]]; then
     cp -a "$config/deployment.env" "$config/deployment.env.bak"
