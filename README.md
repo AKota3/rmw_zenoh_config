@@ -24,13 +24,15 @@ sudo apt install make git python3 iproute2 ros-humble-rmw-zenoh-cpp ros-humble-d
 
 ```bash
 SERVER=192.168.1.70
+# auto: central=0.0.0.0, control/vehicle=127.0.0.1
+LISTEN=auto
 ROS_DOMAIN_ID=35
 ```
 
 | 項目 | 内容 |
 |---|---|
 | SERVER | 接続先routerのIPv4アドレス。複数ならダブルクォート内でスペース区切り。centralでは外向き接続に使用しない |
-| LISTEN | 待受IPv4アドレス（任意）。省略時はcentralが `0.0.0.0`、control・vehicleが `127.0.0.1` |
+| LISTEN | 待受IPv4アドレス（任意）。`auto` または省略時はcentralが `0.0.0.0`、control・vehicleが `127.0.0.1` |
 | ROS_DOMAIN_ID | ROSノードの通信グループ。同じグループのPCで統一する |
 
 SERVERとROS_DOMAIN_IDは必須。centralのみ `SERVER=""` も可。ROLE・RUN_USER・旧名DOMAIN_IDはこのファイルに記載しない。
@@ -374,7 +376,7 @@ sudo systemctl restart rmw-zenoh-router.service
 | control（192.168.13.10） | `SERVER=192.168.0.10` | `LISTEN=0.0.0.0` |
 | vehicle（192.168.13.50） | `SERVER=192.168.13.10` | 省略 |
 
-既に上記のSERVERで運用中なら、中継するcontrolだけに次の行を追加し、更新版で `make update` を実行する。routerが再起動し、通信が一時中断する。
+既に上記のSERVERで運用中なら、中継するcontrolだけで `LISTEN=auto` を次の行に変更し（項目がなければ追加し）、更新版で `make update` を実行する。routerが再起動し、通信が一時中断する。
 
 ```bash
 LISTEN=0.0.0.0

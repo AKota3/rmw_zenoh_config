@@ -28,7 +28,8 @@ def read_deployment(path, role=None):
     if not values["SERVER"] and role != "central":
         raise ValueError("SERVER requires at least one IPv4 address")
     default = "0.0.0.0" if role == "central" else "127.0.0.1"
-    listen = ipaddress.IPv4Address(values.get("LISTEN", default))
+    setting = values.get("LISTEN", "auto")
+    listen = ipaddress.IPv4Address(default if setting == "auto" else setting)
     if listen.is_multicast or str(listen) == "255.255.255.255":
         raise ValueError("LISTEN requires a local IPv4 address or 0.0.0.0")
     values["LISTEN"] = str(listen)

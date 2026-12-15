@@ -109,6 +109,14 @@ class ListenerTests(unittest.TestCase):
             self.assertEqual(json.loads(opts['connect/endpoints']),
                              [] if role == 'central' else ['tcp/192.168.0.10:7447'])
 
+    def test_auto_listener(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / 'deployment.env'
+            env.write_text('SERVER=192.168.0.10\nLISTEN=auto\nROS_DOMAIN_ID=35\n')
+            for role in ('central', 'control', 'vehicle'):
+                expected = '0.0.0.0' if role == 'central' else '127.0.0.1'
+                self.assertEqual(deployment.read_deployment(env, role)['LISTEN'], expected)
+
     def test_listener(self):
         with tempfile.TemporaryDirectory() as folder:
             env = Path(folder) / 'deployment.env'
