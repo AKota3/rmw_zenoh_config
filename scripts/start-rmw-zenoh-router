@@ -11,7 +11,7 @@ if [[ "$ROLE" == central ]]; then
   endpoints='[]'
   listener='tcp/0.0.0.0:7447'
 else
-  endpoints="[\"tcp/${SERVER}:7447\"]"
+  endpoints=$(python3 -c 'import ipaddress,json,sys; print(json.dumps(["tcp/"+str(ipaddress.IPv4Address(ip))+":7447" for ip in dict.fromkeys(sys.argv[1].split())]))' "$SERVER")
   listener='tcp/127.0.0.1:7447'
 fi
 export ZENOH_CONFIG_OVERRIDE="mode=\"router\";listen/endpoints=[\"${listener}\"];connect/endpoints=${endpoints};scouting/multicast/enabled=false;scouting/gossip/enabled=true;scouting/gossip/multihop=false"
@@ -27,6 +27,9 @@ if [[ "$ROLE" != central && -f /etc/zenoh/rmw_zenoh_config/deny-profile.json ]];
   if [[ -n "$acl_override" ]]; then
     export ZENOH_CONFIG_OVERRIDE="${ZENOH_CONFIG_OVERRIDE};${acl_override}"
   fi
+fi
+if [[ "$ROLE" != central ]]; then
+  export ZENOH_CONFIG_OVERRIDE="${ZENOH_CONFIG_OVERRIDE};connect/timeout_ms=1000;connect/exit_on_failure=false"
 fi
 export RUST_LOG=zenoh=info
 if [[ "$ROLE" == central ]]; then

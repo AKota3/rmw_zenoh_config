@@ -29,7 +29,7 @@ ROS_DOMAIN_ID=35
 
 | 項目 | 内容 |
 |---|---|
-| SERVER | 中央PCのIPv4アドレス。中央PC自身にも記載する |
+| SERVER | 中央PCのIPv4アドレス。複数ならダブルクォート内でスペース区切り。centralでは外向き接続に使用しない |
 | ROS_DOMAIN_ID | ROSノードの通信グループ。同じグループのPCで統一する |
 
 2項目とも必須。ROLE・RUN_USER・旧名DOMAIN_IDはこのファイルに記載しない。
@@ -363,18 +363,21 @@ sudo systemctl restart rmw-zenoh-router.service
 複数経路やVPNを使う場合は切替試験を実施すること。切替検出までの監視間隔は最大10秒程度あるため、厳密な分離境界として扱う場合は別途ネットワーク・認証設計が必要。
 中央と同じNICを通るほかのZenoh接続にも、このdenyルールは適用される。
 
-### 中央への到達性と停止・再試行
+### 複数の中央routerへ同時接続
 
-vehicle/controlは起動前だけTCP到達性を確認する（プロファイル未指定の場合も対象）。centralは自己確認しない。
+車載・制御PCの `config/deployment.env` で、接続先をスペース区切りで指定する。
 
-- 起動前：SERVERのTCP 7447へ接続できなければrouterを起動せず失敗終了する。
-- 稼働中：中央へのTCP接続確認は行わない。無線切断や中央停止だけを理由にrouterを終了しない。再接続はZenohに任せる。
-- systemdが5秒後に再試行する。中央復旧後にrouterを起動する。
-- denyプロファイル適用中のみ、10秒間隔で経路NICを確認する。別NICへの変更が確認できた場合だけ停止・再生成する。経路が一時的に取得できない場合は稼働を継続する。
+```bash
+SERVER="192.168.0.10 192.168.20.245"
+ROS_DOMAIN_ID=35
+```
 
-**中央切断時もローカルrouterは維持する。** NIC変更による再生成時はrouterの再起動が発生する。機体の安全停止はこのツールの対象外。
-起動前の確認はTCPポートへの到達性であり、Zenohセッション・ROS通信の健全性の保証ではない。
-起動前のプローブはTCP接続後すぐ切断するため、中央側に未完了ハンドシェイクのログが出る場合がある。
+保存後に `make update` を実行する。単一IPの従来設定も使える。
+指定した全接続先のTCP 7447へ接続を試みる。優先順による切替ではない。
+ローカルrouterの起動前に中央へのTCP疎通を必須とせず、接続・再接続はZenohに任せる。
+ACLがある場合は全接続先への経路を調べ、対象NICを重複なく集める。
+起動時に経路を特定できない場合は、ACLを外して起動することはせず、systemdの再試行を待つ。
+稼働中は約10秒ごとに経路を確認し、ACLの対象外のNICを検出したら再起動してACLを再生成する。一時的な経路消失だけでは停止しない。
 
 ### 適用後の検証
 
@@ -384,7 +387,7 @@ vehicle/controlは起動前だけTCP到達性を確認する（プロファイ�
 2. 生Actionの遠隔エンドポイントが発見されず、各PC内のAction接続は動作する。
 3. 共通Action経由でGoal/Feedback/Result/Cancelが往復する。
 4. 他Topicの通信は維持する。
-5. 同じNICでネットワークを切断してもrouterが維持され、復旧後に再接続する。起動前から中央に到達できない場合は起動を再試行する。
+5. 同じNICでネットワークを切断してもrouterが維持され、復旧後に再接続する。経路が設定済みなら中央が停止中でもローカルrouterが起動することを確認する。
 6. NIC変更後に対象NICが再判定される。
 
 同名Actionの一覧表示だけでは遠隔遮断の証明にならない。ROSノード情報と、制御されたテスト用Actionサーバで通信先を確認する。実機を動かすGoalを疎通確認だけのために送らない。
@@ -433,7 +436,7 @@ ESTABはTCP接続の確認。さらに別PC間でtalker/listenerを実行する�
 - [rmw_zenoh 0.1.11 liveliness_utils.cpp](https://github.com/ros2/rmw_zenoh/blob/0.1.11/rmw_zenoh_cpp/src/detail/liveliness_utils.cpp)
 - [rmw_zenoh 0.1.11 vendor](https://github.com/ros2/rmw_zenoh/blob/0.1.11/zenoh_cpp_vendor/CMakeLists.txt)
 
-ローカルテストは生成キー・ルート変更・到達不能時の停止処理を検証する。ROS/Zenohを含む実機統合試験は未実施。
+ローカルテストは生成キー・ルート変更・経路変更時の再起動判定を検証する。ROS/Zenohを含む実機統合試験は未実施。
 
 ## 補足：サービス実行ユーザー（RUN_USER）
 

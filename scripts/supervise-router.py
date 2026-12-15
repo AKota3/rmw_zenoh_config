@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""Check central reachability at startup and watch ACL interface changes."""
+"""Watch ACL interfaces while Zenoh manages central connections."""
 import argparse
 import json
 import os
 import signal
-import socket
 import subprocess
 import sys
 import time
@@ -17,13 +16,6 @@ def route_interface(server):
     if len(routes) == 1 and routes[0].get("type") not in ("unreachable", "blackhole", "prohibit"):
         return routes[0].get("dev")
     return None
-
-
-def check_central(server, expected_interface=None):
-    if expected_interface and route_interface(server) != expected_interface:
-        raise OSError("Route interface changed; ACL must be regenerated")
-    with socket.create_connection((server, 7447), timeout=3):
-        pass
 
 
 def stop_child(child):
@@ -52,17 +44,13 @@ def main():
         command = command[1:]
     if not command:
         parser.error("Router command is required")
-    expected_interface = None
+    expected_interfaces = set()
     override = os.environ.get("ZENOH_CONFIG_OVERRIDE", "")
-    if ";access_control=" in override:
-        acl = json.loads(override.split(";access_control=", 1)[1])
-        expected_interface = acl["subjects"][0]["interfaces"][0]
-    # A failed initial probe exits before starting any router process.
-    try:
-        check_central(args.server, expected_interface)
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f"Central unavailable; router not started: {error}", file=sys.stderr)
-        return 1
+    for item in override.split(";"):
+        if item.startswith("access_control="):
+            acl = json.loads(item.split("=", 1)[1])
+            expected_interfaces.update(acl["subjects"][0]["interfaces"])
+    servers = args.server.split()
     child = subprocess.Popen(command, start_new_session=True)
     stopping = False
 
@@ -77,14 +65,14 @@ def main():
         while child.poll() is None:
             if stopping:
                 return 0
-            if expected_interface and time.monotonic() >= next_probe:
-                try:
-                    current_interface = route_interface(args.server)
-                except (OSError, ValueError, subprocess.SubprocessError) as error:
-                    # A temporarily absent route is not a reason to stop local ROS.
-                    print(f"ACL route check unavailable; keeping router running: {error}", file=sys.stderr)
-                else:
-                    if current_interface and current_interface != expected_interface:
+            if expected_interfaces and time.monotonic() >= next_probe:
+                for server in servers:
+                    try:
+                        current_interface = route_interface(server)
+                    except (OSError, ValueError, subprocess.SubprocessError) as error:
+                        print(f"ACL route check unavailable for {server}: {error}", file=sys.stderr)
+                        continue
+                    if current_interface and current_interface not in expected_interfaces:
                         print("ACL interface changed; restarting router to regenerate ACL", file=sys.stderr)
                         return 1
                 next_probe = time.monotonic() + 10

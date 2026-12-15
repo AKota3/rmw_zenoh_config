@@ -71,10 +71,10 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(json.loads(profile.read_text())['deny']['topics'], ['/robot/state'])
             self.assertEqual(router.read_text(), 'original router')
             # No DEVICE needed again; both local env and selected JSON are reapplied.
-            local.write_text('SERVER=192.168.1.99\nROS_DOMAIN_ID=99\n')
+            local.write_text('SERVER="192.168.1.99 192.168.20.245 192.168.1.99"\nROS_DOMAIN_ID=99\n')
             source_profile.write_text('{"deny":{"services":["/robot/reset"]}}')
             self.assertEqual(run('update').returncode, 0)
-            self.assertIn('SERVER=192.168.1.99', runtime.read_text())
+            self.assertIn(r'SERVER=192.168.1.99\ 192.168.20.245', runtime.read_text())
             self.assertIn('ROS_DOMAIN_ID=99', runtime.read_text())
             self.assertIn('RUN_USER=original_user', runtime.read_text())
             self.assertIn('ROLE=vehicle', runtime.read_text())

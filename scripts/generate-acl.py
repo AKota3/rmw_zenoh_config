@@ -104,7 +104,7 @@ def build_acl(profile, domain, interface):
             add_rule(f"{mode}-action-discovery", mode, GRAPH_MESSAGES, graph)
     if not rules:
         return None
-    subjects = [{"id": "central-route", "interfaces": [interface]}]
+    subjects = [{"id": "central-route", "interfaces": [interface] if isinstance(interface, str) else interface}]
     policies = [{"subjects": ["central-route"], "rules": central_rules}]
     if whitelist:
         # Graph-wide queries/subscriptions must be possible, but their individual
@@ -134,7 +134,7 @@ def main():
     if build_acl(profile, args.domain, "validation-only") is None:
         print("ACL: empty profile; no generated restrictions", file=sys.stderr)
         return
-    interface = detect_interface(args.server)
+    interface = sorted({detect_interface(server) for server in args.server.split()})
     acl = build_acl(profile, args.domain, interface)
     print(f"ACL: SERVER={args.server}, interface={interface}, profile={args.profile}", file=sys.stderr)
     print("access_control=" + json.dumps(acl, separators=(",", ":")))

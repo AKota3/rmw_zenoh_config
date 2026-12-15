@@ -24,7 +24,9 @@ def read_deployment(path):
         values[key] = words[0]
     if set(values) != {"SERVER", "ROS_DOMAIN_ID"}:
         raise ValueError("SERVER and ROS_DOMAIN_ID are both required")
-    values["SERVER"] = str(ipaddress.IPv4Address(values["SERVER"]))
+    values["SERVER"] = " ".join(dict.fromkeys(str(ipaddress.IPv4Address(ip)) for ip in values["SERVER"].split()))
+    if not values["SERVER"]:
+        raise ValueError("SERVER requires at least one IPv4 address")
     domain = values["ROS_DOMAIN_ID"]
     if not domain.isascii() or not domain.isdecimal() or not 0 <= int(domain) <= 232:
         raise ValueError("ROS_DOMAIN_ID must be an integer between 0 and 232")
