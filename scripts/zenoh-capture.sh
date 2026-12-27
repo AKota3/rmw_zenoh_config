@@ -1,7 +1,14 @@
 #!/usr/bin/env bash
 # Ubuntu 22.04: passive Zenoh diagnostics; no service/configuration changes.
-# Usage: ./zenoh-capture.sh [duration_seconds=0] [output_parent=$HOME/zenoh-logs] [peer_retention_seconds=300]
+# Usage: ./zenoh-capture.sh [duration_seconds=0] [output_parent=configured LOG_DIR] [peer_retention_seconds=300]
 set -u
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+if [[ ${CAPTURE_SUPERVISED:-0} != 1 ]]; then
+  if (( EUID != 0 )); then
+    exec sudo python3 "$script_dir/capture-supervisor.py" "$@"
+  fi
+  exec python3 "$script_dir/capture-supervisor.py" "$@"
+fi
 export LC_ALL=C TZ=UTC
 duration=${1:-0}
 parent=${2:-$HOME/zenoh-logs}
@@ -27,28 +34,15 @@ if "$parent_created" && (( EUID == 0 )) && [[ ${SUDO_UID:-} =~ ^[0-9]+$ && ${SUD
   chown -- "$SUDO_UID:$SUDO_GID" "$parent" || exit 1
 fi
 out=$(mktemp -d "$parent/zenoh-$(hostname)-$(TZ=Asia/Tokyo date +%Y%m%dT%H%M%SJST)-XXXXXX") || exit 1
+printf '{"version":1}\n' > "$out/.capture-session.json"
 echo "Recording to: $out"
 if (( duration == 0 )); then echo 'Duration: unlimited (capacity-based rotation).'; fi
 echo 'Stop with Ctrl+C. No ROS messages or Goals are published.'
 
-# Rotate each stream at 32 MiB, retaining 16 files per stream (~5 GiB total for ten bounded streams).
-# Bounds disk use; after rotation old records are removed. Stop after reproduction.
+# Split streams at 32 MiB. The supervisor enforces the shared folder budget.
+export CAPTURE_STORAGE="$script_dir/capture_storage.py"
 rotate() {
-  local base=$1 line bytes=0 size max=33554432 i
-  exec 3> "$base"
-  while IFS= read -r line || [[ -n "$line" ]]; do
-    size=$((${#line}+1))
-    if (( bytes + size > max )); then
-      exec 3>&-
-      rm -f "$base.15"
-      for ((i=14; i>=1; i--)); do [[ ! -f "$base.$i" ]] || mv "$base.$i" "$base.$((i+1))"; done
-      mv "$base" "$base.1"
-      exec 3> "$base"; bytes=0
-    fi
-    printf '%s\n' "$line" >&3
-    bytes=$((bytes+size))
-  done
-  exec 3>&-
+  python3 "$CAPTURE_STORAGE" "$1"
 }
 export -f rotate
 
@@ -150,4 +144,9 @@ for target in "${targets[@]}"; do
   setsid bash -c 'timeout --foreground -s INT "$1" ping -n -D -O -i 1 -W 1 "$2" 2>&1 | rotate "$3"' _ "$duration" "$target" "$out/ping-$target.log" &
   pids+=("$!")
 done
-for pid in "${pids[@]}"; do wait "$pid" || true; done
+# Any child ending unexpectedly must propagate to systemd rather than silently
+# leaving a partially functioning collector running.
+wait -n "${pids[@]}"
+result=$?
+if (( duration == 0 )); then exit 1; fi
+exit "$result"

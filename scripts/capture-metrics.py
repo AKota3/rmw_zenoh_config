@@ -13,32 +13,11 @@ import subprocess
 import time
 
 
-class RotatingLog:
-    def __init__(self, path, limit=32 * 1024 * 1024, count=16):
-        self.path, self.limit, self.count = Path(path), limit, count
-        self.file = self.path.open('ab')
-        self.size = self.file.tell()
-
-    def write(self, text):
-        data = text.encode('utf-8', errors='replace')
-        # Preserve lines, including the established raw ss output format.
-        for line in data.splitlines(keepends=True):
-            if self.size and self.size + len(line) > self.limit:
-                self.file.close()
-                self.path.with_name(self.path.name + '.' + str(self.count - 1)).unlink(missing_ok=True)
-                for i in range(self.count - 2, 0, -1):
-                    old = self.path.with_name(self.path.name + '.' + str(i))
-                    if old.exists():
-                        old.rename(self.path.with_name(self.path.name + '.' + str(i + 1)))
-                self.path.rename(self.path.with_name(self.path.name + '.1'))
-                self.file = self.path.open('wb')
-                self.size = 0
-            self.file.write(line)
-            self.size += len(line)
-        self.file.flush()
-
-    def close(self):
-        self.file.close()
+# Also supports loading this script through importlib in tests.
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from capture_storage import RotatingLog
+from capture_processes import ProcessSampler
 
 
 def timestamp():
@@ -171,7 +150,7 @@ def main():
     if args.retain_seconds < 0 or args.duration < 0:
         parser.error('duration and retention must be nonnegative (duration 0 = unlimited)')
     out = Path(args.output)
-    logs = {k: RotatingLog(out / name) for k, name in [('tcp', 'tcp.log'), ('peers', 'peers.jsonl'), ('performance', 'performance.jsonl'), ('health', 'metrics-status.jsonl')]}
+    logs = {k: RotatingLog(out / name) for k, name in [('tcp', 'tcp.log'), ('peers', 'peers.jsonl'), ('performance', 'performance.jsonl'), ('health', 'metrics-status.jsonl'), ('processes', 'ros-processes.jsonl'), ('context', 'network-context.jsonl')]}
     def emit(kind, data):
         logs[kind].write(json.dumps({'time_utc': timestamp(), 'monotonic': time.monotonic(), **data}) + '\n')
     stopped = False
@@ -186,10 +165,19 @@ def main():
     start = time.monotonic()
     deadline = start + args.duration if args.duration else float('inf')
     next_perf = start
-    emit('health', {'event': 'start', 'duration_seconds': args.duration, 'retention_seconds': args.retain_seconds, 'probe_interval_seconds': 10, 'probe_workers': 4})
+    next_context = start
+    process_sampler = ProcessSampler()
+    emit('health', {'event': 'start', 'duration_seconds': args.duration, 'retention_seconds': args.retain_seconds, 'probe_interval_seconds': 10, 'probe_workers': 4, 'clock_ticks_per_second': os.sysconf('SC_CLK_TCK')})
     try:
         while not stopped and time.monotonic() < deadline:
             tick = time.monotonic()
+            emit('processes', process_sampler.sample())
+            if tick >= next_context:
+                emit('context', {name: command(args) for name, args in {
+                    'addresses': ['ip', '-j', 'address'], 'routes': ['ip', '-j', 'route'],
+                    'neighbors': ['ip', '-j', 'neigh'], 'clock': ['timedatectl', 'show'],
+                    'chrony': ['chronyc', 'tracking']}.items()})
+                next_context = time.monotonic() + 60
             ss = command(['ss', '-tinpe', '( sport = :7447 or dport = :7447 )'])
             logs['tcp'].write(timestamp() + '\n' + ss['stdout'] + ss['stderr'])
             if ss['returncode'] == 0:

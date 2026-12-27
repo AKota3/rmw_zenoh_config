@@ -17,16 +17,16 @@ def sample(cookie='abc', sent=100, received=200, ip='192.168.20.73'):
 
 
 class CaptureMetricsTest(unittest.TestCase):
-    def test_exported_shell_rotation_retains_latest_generations(self):
+    def test_exported_shell_rotation_keeps_all_segments_until_quota(self):
         source = (Path(__file__).resolve().parents[1] / 'scripts/zenoh-capture.sh').read_text()
         rotate = source[source.index('rotate() {'):source.index('export -f rotate')]
-        rotate = rotate.replace('max=33554432', 'max=4')
+        storage = Path(__file__).resolve().parents[1] / 'scripts/capture_storage.py'
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'stream.log'
-            subprocess.run(['bash', '-c', rotate + "\nexport -f rotate\nbash -c 'seq 10 29 | rotate \"$1\"' _ \"$1\"", '_', str(path)], check=True)
+            env = dict(__import__('os').environ, CAPTURE_STORAGE=str(storage), CAPTURE_SPLIT_BYTES='4')
+            subprocess.run(['bash', '-c', rotate + "\nexport -f rotate\nbash -c 'seq 10 29 | rotate \"$1\"' _ \"$1\"", '_', str(path)], env=env, check=True)
             self.assertEqual(path.read_text(), '29\n')
-            self.assertEqual(Path(str(path) + '.15').read_text(), '14\n')
-            self.assertEqual(len(list(Path(directory).iterdir())), 16)
+            self.assertEqual(len(list(Path(directory).iterdir())), 20)
 
     def test_default_runs_beyond_hour_until_signal(self):
         self.check_duration([], 4002)
@@ -47,7 +47,8 @@ class CaptureMetricsTest(unittest.TestCase):
                  mock.patch.object(m.time, 'sleep', side_effect=sleep), \
                  mock.patch.object(m.signal, 'signal', side_effect=lambda sig, fn: handlers.update({sig: fn})), \
                  mock.patch.object(m, 'command', return_value={'returncode': 0, 'stdout': '', 'stderr': ''}), \
-                 mock.patch.object(m, 'performance', return_value={}):
+                 mock.patch.object(m, 'performance', return_value={}), \
+                 mock.patch.object(m.ProcessSampler, 'sample', return_value={}):
                 m.main()
             self.assertEqual(clock[0], expected)
             records = [json.loads(line) for line in (Path(directory) / 'metrics-status.jsonl').read_text().splitlines()]
@@ -103,10 +104,10 @@ class CaptureMetricsTest(unittest.TestCase):
             for i in range(25):
                 log.write(f'{i:08d}\n')
             log.close()
-            self.assertEqual(len(list(Path(d).iterdir())), 16)
-            for age in range(16):
-                file = p if age == 0 else p.with_name('log.' + str(age))
-                self.assertEqual(file.read_text(), f'{24-age:08d}\n')
+            self.assertEqual(len(list(Path(d).iterdir())), 25)
+            closed = sorted(Path(d).glob('log.closed-*'))
+            self.assertEqual(closed[0].read_text(), '00000000\n')
+            self.assertEqual(p.read_text(), '00000024\n')
 
 if __name__ == '__main__':
     unittest.main()

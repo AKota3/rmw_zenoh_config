@@ -71,10 +71,11 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(json.loads(profile.read_text())['deny']['topics'], ['/robot/state'])
             self.assertEqual(router.read_text(), 'original router')
             # No DEVICE needed again; both local env and selected JSON are reapplied.
-            local.write_text('SERVER=192.168.1.99\nROS_DOMAIN_ID=99\n')
+            local.write_text('SERVER="192.168.1.99 192.168.20.245 192.168.1.99"\nROS_DOMAIN_ID=99\nLISTEN=0.0.0.0\n')
             source_profile.write_text('{"deny":{"services":["/robot/reset"]}}')
             self.assertEqual(run('update').returncode, 0)
-            self.assertIn('SERVER=192.168.1.99', runtime.read_text())
+            self.assertIn(r'SERVER=192.168.1.99\ 192.168.20.245', runtime.read_text())
+            self.assertIn('LISTEN=0.0.0.0', runtime.read_text())
             self.assertIn('ROS_DOMAIN_ID=99', runtime.read_text())
             self.assertIn('RUN_USER=original_user', runtime.read_text())
             self.assertIn('ROLE=vehicle', runtime.read_text())
@@ -90,6 +91,47 @@ class DeploymentTests(unittest.TestCase):
             self.assertEqual(runtime.read_text(), applied_env)
             self.assertEqual(profile.read_text(), applied_profile)
             self.assertNotEqual(run('apply-profile', 'test').returncode, 0)
+
+
+class ListenerTests(unittest.TestCase):
+    def test_router_endpoints(self):
+        script = (ROOT / 'scripts/start-rmw-zenoh-router').read_text()
+        block = script[script.index('if [[ "$ROLE"'):script.index('# Allow short')]
+        for role, listen, expected in (
+                ('central', '', ['0.0.0.0']),
+                ('vehicle', '', ['127.0.0.1']),
+                ('control', '0.0.0.0', ['0.0.0.0']),
+                ('control', '192.168.13.10', ['192.168.13.10', '127.0.0.1'])):
+            command = 'ROLE=$1; LISTEN=$2; SERVER=192.168.0.10\n' + block + 'echo "$ZENOH_CONFIG_OVERRIDE"'
+            result = subprocess.check_output(['bash', '-ec', command, '_', role, listen], text=True)
+            opts = dict(item.split('=', 1) for item in result.strip().split(';'))
+            self.assertEqual(json.loads(opts['listen/endpoints']), ['tcp/' + ip + ':7447' for ip in expected])
+            self.assertEqual(json.loads(opts['connect/endpoints']),
+                             [] if role == 'central' else ['tcp/192.168.0.10:7447'])
+
+    def test_auto_listener(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / 'deployment.env'
+            env.write_text('SERVER=192.168.0.10\nLISTEN=auto\nROS_DOMAIN_ID=35\n')
+            for role in ('central', 'control', 'vehicle'):
+                expected = '0.0.0.0' if role == 'central' else '127.0.0.1'
+                self.assertEqual(deployment.read_deployment(env, role)['LISTEN'], expected)
+
+    def test_listener(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / 'deployment.env'
+            base = 'SERVER=192.168.0.10\nROS_DOMAIN_ID=35\n'
+            env.write_text(base)
+            for role in ('vehicle', 'control'):
+                self.assertEqual(deployment.read_deployment(env, role)['LISTEN'], '127.0.0.1')
+            env.write_text('SERVER=""\nROS_DOMAIN_ID=35\n')
+            self.assertEqual(deployment.read_deployment(env, 'central')['LISTEN'], '0.0.0.0')
+            with self.assertRaises(ValueError):
+                deployment.read_deployment(env, 'control')
+            for value in ('bad', '0.0.0.0:7447', '224.0.0.1', '""'):
+                env.write_text(base + 'LISTEN=' + value)
+                with self.assertRaises(ValueError):
+                    deployment.read_deployment(env, 'control')
 
 
 class DefaultProfileTests(unittest.TestCase):

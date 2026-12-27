@@ -1,3 +1,5 @@
+> Storage/update notice: the fixed 16-file retention described in older versions is replaced by a shared configurable folder budget. See [current service and storage instructions](zenoh-capture-service.md).
+
 # 通信障害の調査用ログ
 
 [READMEへ戻る](../README.md)

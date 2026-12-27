@@ -1,12 +1,12 @@
 # rmw_zenoh_config
 
 Ubuntu 22.04 / ROS 2 Humble向けのrmw_zenoh router導入・更新用リポジトリ。
-中央PCと移動体用PCのROS_DOMAIN_IDは35。各PCにrouterを1つ置き、中央PCに明示接続する構成。
+中央PCと移動体用PCのROS_DOMAIN_IDは35。各PCにrouterを1つ置き、中央PCまたは中継PCに明示接続する構成。
 
 ## 前提
 
 - ROS Humble導入済み。全PCでrmw_zenohのバージョンをそろえる。
-- 中央VMへのTCP 7447と戻り通信が許可されている。
+- 接続先routerへのTCP 7447と戻り通信が許可されている。
 - NTPによる時刻同期が正常。
 - 旧zenoh-bridgeや手動routerが7447を使用していない。
 - make install/updateはrouterを起動・再起動する。通信停止可能な時間に実施する。
@@ -24,15 +24,18 @@ sudo apt install make git python3 iproute2 ros-humble-rmw-zenoh-cpp ros-humble-d
 
 ```bash
 SERVER=192.168.1.70
+# auto: central=0.0.0.0, control/vehicle=127.0.0.1
+LISTEN=auto
 ROS_DOMAIN_ID=35
 ```
 
 | 項目 | 内容 |
 |---|---|
-| SERVER | 中央PCのIPv4アドレス。中央PC自身にも記載する |
+| SERVER | 接続先routerのIPv4アドレス。複数ならダブルクォート内でスペース区切り。centralでは外向き接続に使用しない |
+| LISTEN | 待受IPv4アドレス（任意）。`auto` または省略時はcentralが `0.0.0.0`、control・vehicleが `127.0.0.1` |
 | ROS_DOMAIN_ID | ROSノードの通信グループ。同じグループのPCで統一する |
 
-2項目とも必須。ROLE・RUN_USER・旧名DOMAIN_IDはこのファイルに記載しない。
+SERVERとROS_DOMAIN_IDは必須。centralのみ `SERVER=""` も可。ROLE・RUN_USER・旧名DOMAIN_IDはこのファイルに記載しない。
 ROS_DOMAIN_IDは0〜232の整数。シェルコマンド・変数展開は使わず、値を直接記載する。
 `config/deployment.env` は初期値入りでGit管理する。各PCで編集した値を誤ってcommit・pushしないこと。GitHub側で同じファイルが変更されると、取得時に競合する場合がある。
 
@@ -74,10 +77,10 @@ centralではDEVICE/DEVICESを指定しない。
 RUN_USERは省略可能。省略時はコマンドを実行したユーザーでrouterを動かす。
 詳細は下部の補足を参照。
 
-中央は0.0.0.0:7447で待受、ほかは127.0.0.1:7447で待受し中央へ接続する。
+全ROLEでTCP 7447を待ち受け、control・vehicleはSERVERに接続する。
 multicast無効、gossip有効、multihop無効。
 初回導入時にインストール済みROSパッケージの標準router設定をコピーする。
-SERVER・ROS_DOMAIN_IDはローカルenvから配置する。ROLEとRUN_USERはinstall時に決定し、配置先に記録する。
+SERVER・LISTEN・ROS_DOMAIN_IDはローカルenvから配置する。ROLEとRUN_USERはinstall時に決定し、配置先に記録する。
 
 ## ROSノードの環境
 
@@ -109,7 +112,7 @@ ROSノードのsystemd自動起動は本リポジトリの対象外。
 make update
 ```
 
-- envのSERVER・ROS_DOMAIN_ID、記録済みプロファイル、スクリプト・サービスをまとめて反映しrouterを再起動する。
+- envのSERVER・LISTEN・ROS_DOMAIN_ID、記録済みプロファイル、スクリプト・サービスをまとめて反映しrouterを再起動する。
 - ROLEとRUN_USERはinstall時の値を維持する。別ユーザーがupdateしても実行ユーザーは変わらない。
 - router.json5とプロファイルの選択は保持する。プロファイルの中身は作業フォルダのJSONで更新する。
 - 編集元はローカルリポジトリ。配置先のenvやdeny-profile.jsonを直接編集しても、updateで上書きされる。
@@ -147,7 +150,7 @@ make update DEVICE="control"
 
 | 変更する内容 | 編集元 | 反映コマンド |
 |---|---|---|
-| SERVER・ROS_DOMAIN_ID | config/deployment.env | make update |
+| SERVER・LISTEN・ROS_DOMAIN_ID | config/deployment.env | make update |
 | スクリプト・サービス | scripts/・systemd/ | make update |
 | allow・denyリスト | 選択済みのprofiles/*.json | make update |
 
@@ -181,7 +184,7 @@ sudo systemctl start rmw-zenoh-router.service
 sudo systemctl restart rmw-zenoh-router.service
 ```
 
-再起動すると、配置済みの設定を読み直す。通信制限を設定している場合は、中央への経路から対象NICも再判定する。
+再起動すると、配置済みの設定を読み直す。通信制限を設定している場合は、SERVERへの経路から対象NICも再判定する。
 
 ローカルリポジトリで編集した設定を反映する場合は、再起動だけではなく、次を使う。
 
@@ -255,7 +258,7 @@ uninstall後の再導入はmake updateで行える。ローカルenv・記録済
 - actions：ROS Actionの絶対名。関連する5つの通信と探索情報もツール側で扱う。
 - allow・denyがすべて空なら制限追加なし。名前のワイルドカード指定は未対応。
 - **allowがすべて空なら基本許可でdenyだけ遮断する。allowに1件でも記載すると、中央との通信は合算したallow一覧に限定する。両方に一致する通信はdenyが優先する。**
-- denyは中央への経路のNICにだけ適用し、localhost側の通信は維持する。
+- denyはSERVERへの経路のNICにだけ適用し、localhost側の通信は維持する。
 - 名前は種類間で重複する可能性があるため、denyは指定名に一致するデータ・探索キーに適用する。通常のROS命名でTopicとServiceに同じ完全名を使う構成は避ける。
 
 ### allow・denyの組み合わせと動作
@@ -363,18 +366,54 @@ sudo systemctl restart rmw-zenoh-router.service
 複数経路やVPNを使う場合は切替試験を実施すること。切替検出までの監視間隔は最大10秒程度あるため、厳密な分離境界として扱う場合は別途ネットワーク・認証設計が必要。
 中央と同じNICを通るほかのZenoh接続にも、このdenyルールは適用される。
 
-### 中央への到達性と停止・再試行
+### controlを中継する多段接続
 
-vehicle/controlは起動前だけTCP到達性を確認する（プロファイル未指定の場合も対象）。centralは自己確認しない。
+車載PCから制御PCへ、制御PCから中央PCへ接続する例。各PCの `config/deployment.env` を次のように設定する。全台で `ROS_DOMAIN_ID=35` とする。
 
-- 起動前：SERVERのTCP 7447へ接続できなければrouterを起動せず失敗終了する。
-- 稼働中：中央へのTCP接続確認は行わない。無線切断や中央停止だけを理由にrouterを終了しない。再接続はZenohに任せる。
-- systemdが5秒後に再試行する。中央復旧後にrouterを起動する。
-- denyプロファイル適用中のみ、10秒間隔で経路NICを確認する。別NICへの変更が確認できた場合だけ停止・再生成する。経路が一時的に取得できない場合は稼働を継続する。
+| PC | SERVER | LISTEN |
+|---|---|---|
+| central（192.168.0.10） | `SERVER=""` | 省略 |
+| control（192.168.13.10） | `SERVER=192.168.0.10` | `LISTEN=0.0.0.0` |
+| vehicle（192.168.13.50） | `SERVER=192.168.13.10` | 省略 |
 
-**中央切断時もローカルrouterは維持する。** NIC変更による再生成時はrouterの再起動が発生する。機体の安全停止はこのツールの対象外。
-起動前の確認はTCPポートへの到達性であり、Zenohセッション・ROS通信の健全性の保証ではない。
-起動前のプローブはTCP接続後すぐ切断するため、中央側に未完了ハンドシェイクのログが出る場合がある。
+既に上記のSERVERで運用中なら、中継するcontrolだけで `LISTEN=auto` を次の行に変更し（項目がなければ追加し）、更新版で `make update` を実行する。routerが再起動し、通信が一時中断する。
+
+```bash
+LISTEN=0.0.0.0
+```
+
+- `0.0.0.0` は全IPv4インターフェースで待ち受ける。ファイアウォールでTCP 7447の接続元を必要なPCに限定する。
+- `LISTEN=192.168.13.10` のように自機のIPv4を1つ指定すると、そのアドレスとローカルROS用の `127.0.0.1` で待ち受ける。指定IPは起動時に割り当て済みであること。
+- vehicleも同様に中継できる。外部待受をやめるには `LISTEN=127.0.0.1` を指定して `make update` する。
+- ACLはSERVERへの経路のNICを対象とする。同じNICで受ける下流通信にも適用される。別NICからの接続にはdenyのみの制限がかからず、allow使用時は既定拒否で遮断されるため、経路とプロファイルを確認する。
+
+```bash
+# controlで待受と上流・下流の接続を確認
+sudo ss -lntp 'sport = :7447'
+ss -nt '( sport = :7447 or dport = :7447 )'
+
+# vehicleでcontrolへの接続とROSの検出を確認
+ss -nt dst 192.168.13.10:7447
+ros2 topic list --no-daemon --spin-time 2
+```
+
+controlで両相手との接続が `ESTAB` になり、vehicleで中央側の既知のTopicが見えることを確認する。
+
+### 複数の中央routerへ同時接続
+
+車載・制御PCの `config/deployment.env` で、接続先をスペース区切りで指定する。
+
+```bash
+SERVER="192.168.0.10 192.168.20.245"
+ROS_DOMAIN_ID=35
+```
+
+保存後に `make update` を実行する。単一IPの従来設定も使える。
+指定した全接続先のTCP 7447へ接続を試みる。優先順による切替ではない。
+ローカルrouterの起動前に中央へのTCP疎通を必須とせず、接続・再接続はZenohに任せる。
+ACLがある場合は全接続先への経路を調べ、対象NICを重複なく集める。
+起動時に経路を特定できない場合は、ACLを外して起動することはせず、systemdの再試行を待つ。
+稼働中は約10秒ごとに経路を確認し、ACLの対象外のNICを検出したら再起動してACLを再生成する。一時的な経路消失だけでは停止しない。
 
 ### 適用後の検証
 
@@ -384,7 +423,7 @@ vehicle/controlは起動前だけTCP到達性を確認する（プロファイ�
 2. 生Actionの遠隔エンドポイントが発見されず、各PC内のAction接続は動作する。
 3. 共通Action経由でGoal/Feedback/Result/Cancelが往復する。
 4. 他Topicの通信は維持する。
-5. 同じNICでネットワークを切断してもrouterが維持され、復旧後に再接続する。起動前から中央に到達できない場合は起動を再試行する。
+5. 同じNICでネットワークを切断してもrouterが維持され、復旧後に再接続する。経路が設定済みなら中央が停止中でもローカルrouterが起動することを確認する。
 6. NIC変更後に対象NICが再判定される。
 
 同名Actionの一覧表示だけでは遠隔遮断の証明にならない。ROSノード情報と、制御されたテスト用Actionサーバで通信先を確認する。実機を動かすGoalを疎通確認だけのために送らない。
@@ -433,7 +472,7 @@ ESTABはTCP接続の確認。さらに別PC間でtalker/listenerを実行する�
 - [rmw_zenoh 0.1.11 liveliness_utils.cpp](https://github.com/ros2/rmw_zenoh/blob/0.1.11/rmw_zenoh_cpp/src/detail/liveliness_utils.cpp)
 - [rmw_zenoh 0.1.11 vendor](https://github.com/ros2/rmw_zenoh/blob/0.1.11/zenoh_cpp_vendor/CMakeLists.txt)
 
-ローカルテストは生成キー・ルート変更・到達不能時の停止処理を検証する。ROS/Zenohを含む実機統合試験は未実施。
+ローカルテストは生成キー・ルート変更・経路変更時の再起動判定を検証する。ROS/Zenohを含む実機統合試験は未実施。
 
 ## 補足：サービス実行ユーザー（RUN_USER）
 
@@ -466,3 +505,7 @@ systemdはユーザーの.bashrcを読み込まないため、ROSノード用サ
 `make install` / `make update` で起動スクリプトが配置され、再起動時に適用される。
 `make update` は配置済み `router.json5` を保持するが、この項目は起動時の上書きを優先する。
 変更する場合は `scripts/start-rmw-zenoh-router` の値を編集する。
+
+## Continuous diagnostic capture
+
+See [continuous capture setup](docs/zenoh-capture-service.md) for systemd startup, configurable 48 GiB retention, minimum free space and process/thread diagnostics. Install with `make capture-install`; update with `make capture-update`. Capture settings are separate from router deployment settings.
